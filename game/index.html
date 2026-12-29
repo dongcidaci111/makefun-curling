@@ -69,7 +69,7 @@ function startEnd() {
   G.turn = 1 - G.hammer;                       // hammer throws last
   G.aimY = 0; G.curl = G.turn === 0 ? 1 : -1; G.power = 0;
   G.mode = G.turn === 0 ? 'aim' : 'aiWait';
-  G.aiTimer = 1.1; G.aiPlan = null;
+  G.aiTimer = 1.1; G.aiPlan = G.turn === 1 ? planAiShot() : null;
   G.camTarget = 28.2;
   say('End ' + G.end + ' — ' + (G.hammer === 0 ? 'you hold the hammer' : 'rival holds the hammer'));
 }
@@ -135,6 +135,7 @@ function deliver(team, aimY, curl, power) {
     spin: curl, rot: Math.random() * 6.28, dead: false, fresh: true,
   };
   G.stones.push(s); G.thrown[team]++; G.active = s; G.touched = false;
+  G.aiSweeps = team === 1 && Math.random() < DIFF[G.difficulty].sweep;
   G.trail = []; G.mode = 'slide'; G.sweepHeat = 0;
   G.lastThrow = { team, power, curl };
   thock(180, 0.18, 0.18);
@@ -143,7 +144,7 @@ function deliver(team, aimY, curl, power) {
 // one physics step for every stone still moving; returns true while any stone moves
 function stepPhysics(dt) {
   let moving = false;
-  const sweepMul = G.sweep ? 0.60 : 1;               // sweeping melts a path: less friction
+  const sweepMul = G.sweep ? 0.84 : 1;               // sweeping melts a path: less friction
   for (const s of G.stones) {
     if (s.dead) continue;
     const sp = Math.hypot(s.vx, s.vy);
@@ -201,7 +202,7 @@ function burst(x, y, n, color) {
 // a delivery has come to rest: apply the hog-line rule, then hand over the turn
 function settleDelivery() {
   const s = G.active; G.active = null; setSlideNoise(0);
-  if (s && !s.dead && !G.touched && s.x + SHEET.stoneR < SHEET.hogX) {
+  if (s && !s.dead && !G.touched && s.x - SHEET.stoneR < SHEET.hogX) {
     s.dead = true;
     say('Hogged! The stone never crossed the hog line');
     thock(140, 0.3, 0.2);
@@ -665,6 +666,11 @@ function frame(now) {
     }
   }
   if (G.mode === 'slide') {
+    // you sweep only your own stone; the rival sweeps its own when it looks light
+    const a0 = G.active, v0 = a0 ? Math.hypot(a0.vx, a0.vy) : 0;
+    G.sweep = !!a0 && !a0.dead && v0 > 0.25 &&
+      ((a0.team === 0 && (mouseDown || keys['s'])) ||
+       (a0.team === 1 && G.aiSweeps && v0 < 2.4 && a0.x < SHEET.teeX - 0.6));
     const sub = 4;
     let moving = false;
     for (let i = 0; i < sub; i++) moving = stepPhysics(dt / sub) || moving;
@@ -689,6 +695,7 @@ function frame(now) {
 
 // ---- input ----
 const keys = {};
+let mouseDown = false;
 function canvasPos(e) {
   const r = cv.getBoundingClientRect();
   return { x: (e.clientX - r.left) * W / r.width, y: (e.clientY - r.top) * H / r.height };
@@ -702,6 +709,7 @@ cv.addEventListener('mousemove', e => {
   }
 });
 cv.addEventListener('mousedown', e => {
+  mouseDown = true;
   audio(); if (AC && AC.state === 'suspended') AC.resume();
   const p = canvasPos(e);
   if (G.mode === 'menu') {
@@ -716,17 +724,18 @@ cv.addEventListener('mousedown', e => {
   }
   if (G.mode === 'endBanner' || G.mode === 'matchEnd') return nextAfterBanner();
   if (G.mode === 'aim') { G.mode = 'charge'; G.power = 0; G.chargeDir = 1; }
-  else if (G.mode === 'slide') G.sweep = true;
+
 });
 window.addEventListener('mouseup', () => {
+  mouseDown = false;
   if (G.mode === 'charge') deliver(0, G.aimY - G.curl * 0.7, G.curl, Math.max(0.03, G.power));
-  G.sweep = keys['s'] || false;
 });
 cv.addEventListener('wheel', e => {
   if (G.mode === 'aim' || G.mode === 'charge') G.curl = e.deltaY > 0 ? 1 : -1;
 }, { passive: true });
 window.addEventListener('keydown', e => {
   const k = e.key.toLowerCase(); keys[k] = true;
+  if (e.repeat && k === ' ') return;
   if (k === 'm') { G.muted = !G.muted; setSlideNoise(0); }
   if (G.mode === 'menu' && (k === 'enter' || k === ' ')) { audio(); resetMatch(); }
   else if ((G.mode === 'endBanner' || G.mode === 'matchEnd') && (k === 'enter' || k === ' ')) nextAfterBanner();
@@ -737,13 +746,11 @@ window.addEventListener('keydown', e => {
     if (k === 'e') G.curl = 1;
     if (k === ' ' && G.mode === 'aim') { audio(); G.mode = 'charge'; G.power = 0; G.chargeDir = 1; }
   }
-  if (k === 's' && G.mode === 'slide') G.sweep = true;
   if ([' ', 'arrowup', 'arrowdown'].includes(k)) e.preventDefault();
 });
 window.addEventListener('keyup', e => {
   const k = e.key.toLowerCase(); keys[k] = false;
   if (k === ' ' && G.mode === 'charge') deliver(0, G.aimY - G.curl * 0.7, G.curl, Math.max(0.03, G.power));
-  if (k === 's') G.sweep = false;
 });
 function nextAfterBanner() {
   if (G.mode === 'matchEnd' || G.end >= G.endsTotal) {
